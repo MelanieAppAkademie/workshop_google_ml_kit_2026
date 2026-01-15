@@ -1,37 +1,38 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 class TextRecognizerPainter extends CustomPainter {
   final RecognizedText recognizedText;
   final Size absoluteImageSize;
-  final int sensorOrientation;
+  final int rotation;
 
   TextRecognizerPainter(
     this.recognizedText,
     this.absoluteImageSize,
-    this.sensorOrientation,
+    this.rotation,
   );
 
   @override
   void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
+    final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0
-      ..color = Colors.cyanAccent;
+      ..color = Colors.lightBlueAccent;
 
-    for (final textBlock in recognizedText.blocks) {
-      // WICHTIG: Da die Kamera oft im Landscape-Modus streamt, das Handy aber Portrait ist,
-      // müssen wir die Skalierung anpassen.
-      final double scaleX = size.width / absoluteImageSize.height;
-      final double scaleY = size.height / absoluteImageSize.width;
+    // Skalierung berechnen (wichtig für Übereinstimmung von Box & Text)
+    // Bei Portrait-Handys sind Breite/Höhe des Bildes oft vertauscht zum Screen
+    final double scaleX = size.width / absoluteImageSize.height;
+    final double scaleY = size.height / absoluteImageSize.width;
 
+    for (final block in recognizedText.blocks) {
       final rect = Rect.fromLTRB(
-        textBlock.boundingBox.left * scaleX,
-        textBlock.boundingBox.top * scaleY,
-        textBlock.boundingBox.right * scaleX,
-        textBlock.boundingBox.bottom * scaleY,
+        block.boundingBox.left * scaleX,
+        block.boundingBox.top * scaleY,
+        block.boundingBox.right * scaleX,
+        block.boundingBox.bottom * scaleY,
       );
-
       canvas.drawRect(rect, paint);
     }
   }

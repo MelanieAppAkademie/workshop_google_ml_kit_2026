@@ -1,10 +1,9 @@
-// no direct dart:isolate or dart:typed_data imports needed here
-
+import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:workshop_google_ml_kit_2026/textrecognizer_painter.dart'; // Dein CustomBodyWidget
-import 'package:workshop_google_ml_kit_2026/image_processing_isolate.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:workshop_google_ml_kit_2026/textrecognizer_painter.dart';
 
 class TextRecognitionScreen extends StatefulWidget {
   const TextRecognitionScreen({super.key});
@@ -14,162 +13,165 @@ class TextRecognitionScreen extends StatefulWidget {
 }
 
 class _TextRecognitionScreenState extends State<TextRecognitionScreen> {
-  // 1. Variablen für Kamera und ML Kit
+  // Controller & Recognizer
   CameraController? _cameraController;
-  ImageProcessingIsolateClient? _isolateClient;
   final TextRecognizer _textRecognizer = TextRecognizer(
     script: TextRecognitionScript.latin,
   );
+  final ImagePicker _imagePicker = ImagePicker();
 
+  // Status-Variablen
+  bool _isLive = false;
   bool _isProcessing = false;
   RecognizedText? _recognizedText;
   Size? _imageSize;
-  // Throttle processing: only process every N-th frame
-  final int _frameSkip =
-      2; // process every 3rd frame (0,1,2 -> process when count%3==0)
-  int _frameCount = 0;
+  File? _staticImage;
 
   @override
-  void initState() {
-    super.initState();
-    _initializeCamera();
-    // spawn isolate for image conversion
-    ImageProcessingIsolateClient.spawn()
-        .then((c) {
-          _isolateClient = c;
-        })
-        .catchError((_) {
-          // ignore; we'll fall back to main-isolate conversion
-        });
+  void dispose() {
+    _stopLiveFeed();
+    _textRecognizer.close();
+    super.dispose();
   }
 
-  // 2. Kamera initialisieren
-  Future<void> _initializeCamera() async {
-    final cameras = await availableCameras();
-    final firstCamera = cameras.first;
+  // --- LOGIK: LIVE KAMERA ---
 
-    // Use a lower resolution to speed up initialization and processing
+  Future<void> _startLiveFeed() async {
+    final cameras = await availableCameras();
     _cameraController = CameraController(
-      firstCamera,
-      ResolutionPreset.medium,
+      cameras.first,
+      ResolutionPreset.medium, // Medium reicht für OCR völlig aus und spart CPU
       enableAudio: false,
     );
 
     await _cameraController?.initialize();
-    if (!mounted) return;
+    _cameraController?.startImageStream(_processCameraImage);
 
-    // Stream starten
-    _cameraController?.startImageStream((CameraImage image) {
-      // Simple frame skipping to avoid processing every frame
-      _frameCount = (_frameCount + 1) % (_frameSkip + 1);
-      if (_frameCount != 0) return;
-
-      if (!_isProcessing) {
-        _isProcessing = true;
-        _processCameraImage(image).whenComplete(() => _isProcessing = false);
-      }
+    setState(() {
+      _isLive = true;
+      _staticImage = null;
     });
-
-    setState(() {});
   }
 
-  // 3. ML Kit Logik: CameraImage zu InputImage konvertieren
+  Future<void> _stopLiveFeed() async {
+    await _cameraController?.stopImageStream();
+    await _cameraController?.dispose();
+    _cameraController = null;
+    setState(() => _isLive = false);
+  }
+
   Future<void> _processCameraImage(CameraImage image) async {
-    // Try to offload plane conversion to the isolate first.
-    InputImage? inputImage;
+    if (_isProcessing) return;
+    _isProcessing = true;
 
     try {
-      if (_isolateClient != null) {
-        final planesData = image.planes.map((p) => p.bytes).toList();
+      final inputImage = _inputImageFromCameraImage(image);
+      if (inputImage == null) return;
 
-        final bytes = await _isolateClient!.convertPlanes(planesData);
-        if (bytes != null) {
-          final sensorOrientation =
-              _cameraController?.description.sensorOrientation ?? 0;
-          final rotation = InputImageRotationValue.fromRawValue(
-            sensorOrientation,
-          );
-          final format = InputImageFormatValue.fromRawValue(image.format.raw);
-          if (rotation != null && format != null) {
-            // Use first plane's bytesPerRow for metadata (best-effort)
-            final bytesPerRow = image.planes.isNotEmpty
-                ? image.planes[0].bytesPerRow
-                : image.width * 3;
-            inputImage = InputImage.fromBytes(
-              bytes: bytes,
-              metadata: InputImageMetadata(
-                size: Size(image.width.toDouble(), image.height.toDouble()),
-                rotation: rotation,
-                format: format,
-                bytesPerRow: bytesPerRow,
-              ),
-            );
-          }
-        }
+      final recognizedText = await _textRecognizer.processImage(inputImage);
+
+      if (mounted) {
+        setState(() {
+          _recognizedText = recognizedText;
+          _imageSize = Size(image.width.toDouble(), image.height.toDouble());
+        });
       }
-    } catch (e) {
-      // isolate failed — fall through to main-isolate converter
+    } finally {
+      _isProcessing = false;
     }
+  }
 
-    inputImage ??= _inputImageFromCameraImage(image);
-    if (inputImage == null) return;
+  // --- LOGIK: BILD AUS GALERIE ---
+
+  Future<void> _pickImage() async {
+    if (_isLive) await _stopLiveFeed();
+
+    final pickedFile = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+    );
+    if (pickedFile == null) return;
+
+    final file = File(pickedFile.path);
+    final inputImage = InputImage.fromFile(file);
+
+    setState(() => _isProcessing = true);
 
     final recognizedText = await _textRecognizer.processImage(inputImage);
 
-    if (mounted) {
-      setState(() {
-        _recognizedText = recognizedText;
-        // Speichere die Bildgröße für den Painter (Wichtig: Rotation beachten!)
-        _imageSize = Size(image.width.toDouble(), image.height.toDouble());
-      });
-    }
-    // processing flag will be cleared by the caller's whenComplete
-  }
-
-  @override
-  void dispose() {
-    _cameraController?.dispose();
-    _textRecognizer.close();
-    _isolateClient?.dispose();
-    super.dispose();
+    setState(() {
+      _staticImage = file;
+      _recognizedText = recognizedText;
+      _imageSize =
+          null; // Painter wird für statisches Bild anders berechnet oder deaktiviert
+      _isProcessing = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        forceMaterialTransparency: true,
-        title: const Text("Text Recognition OCR"),
+        title: const Text("OCR Scanner 2026"),
+        actions: [
+          if (_isLive)
+            IconButton(icon: const Icon(Icons.stop), onPressed: _stopLiveFeed),
+        ],
       ),
       body: Stack(
-        fit: StackFit.expand,
         children: [
-          // Kamera-Vorschau
-          if (_cameraController != null &&
-              _cameraController!.value.isInitialized)
-            CameraPreview(_cameraController!)
-          else
-            const Center(child: CircularProgressIndicator()),
+          // 1. Hintergrund: Entweder Live-Kamera oder Statisches Bild
+          Positioned.fill(child: _buildBackground()),
 
-          // Unser Custom Painter Overlay
-          if (_recognizedText != null && _imageSize != null)
-            CustomPaint(
-              painter: TextRecognizerPainter(
-                _recognizedText!,
-                _imageSize!,
-                _cameraController!.description.sensorOrientation,
+          // 2. Overlay: Custom Painter (nur im Live-Modus sinnvoll)
+          if (_isLive && _recognizedText != null && _imageSize != null)
+            Positioned.fill(
+              child: CustomPaint(
+                painter: TextRecognizerPainter(
+                  _recognizedText!,
+                  _imageSize!,
+                  _cameraController!.description.sensorOrientation,
+                ),
               ),
             ),
 
-          // Dein ursprüngliches CustomBodyWidget (falls es UI-Overlays hat)
-          // CustomBodyWidget(child: Column(children: [])),
+          // 3. Status-Anzeige
+          if (_isProcessing) const Center(child: CircularProgressIndicator()),
         ],
       ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButton: _buildControls(),
     );
   }
 
-  // Hilfsmethode: Konvertierung (vereinfacht für das Beispiel)
+  Widget _buildBackground() {
+    if (_isLive &&
+        _cameraController != null &&
+        _cameraController!.value.isInitialized) {
+      return CameraPreview(_cameraController!);
+    } else if (_staticImage != null) {
+      return Image.file(_staticImage!, fit: BoxFit.contain);
+    }
+    return const Center(child: Text("Wähle eine Quelle"));
+  }
+
+  Widget _buildControls() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        FloatingActionButton(
+          heroTag: "gallery",
+          onPressed: _pickImage,
+          child: const Icon(Icons.photo_library),
+        ),
+        FloatingActionButton(
+          heroTag: "camera",
+          onPressed: _isLive ? null : _startLiveFeed,
+          child: const Icon(Icons.videocam),
+        ),
+      ],
+    );
+  }
+
   InputImage? _inputImageFromCameraImage(CameraImage image) {
     final sensorOrientation =
         _cameraController?.description.sensorOrientation ?? 0;
@@ -181,20 +183,18 @@ class _TextRecognitionScreenState extends State<TextRecognitionScreen> {
         (format != InputImageFormat.bgra8888 &&
             format != InputImageFormat.nv21))
       return null;
-
     if (image.planes.length != 1) return null;
-    final plane = image.planes.first;
 
     return InputImage.fromBytes(
-      bytes: plane.bytes,
+      bytes: image.planes.first.bytes,
       metadata: InputImageMetadata(
         size: Size(image.width.toDouble(), image.height.toDouble()),
         rotation: rotation,
         format: format,
-        bytesPerRow: plane.bytesPerRow,
+        bytesPerRow: image.planes.first.bytesPerRow,
       ),
     );
   }
 }
 
-// 4. Der Painter (wie zuvor besprochen)
+// --- OPTIMIERTER PAINTER ---

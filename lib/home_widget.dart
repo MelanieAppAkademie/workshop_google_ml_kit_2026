@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:workshop_google_ml_kit_2026/background_widget.dart';
+import 'package:workshop_google_ml_kit_2026/entity_chat_app.dart';
 import 'package:workshop_google_ml_kit_2026/menu_point_widget.dart';
+import 'package:workshop_google_ml_kit_2026/position_tracker.dart';
 import 'package:workshop_google_ml_kit_2026/text_recognition_screen.dart';
 
 class HomeWidget extends StatelessWidget {
@@ -17,17 +20,12 @@ class HomeWidget extends StatelessWidget {
       {
         "name": "Positionserkennung",
         "apiType": "Vision API",
-        "destination": TextRecognitionScreen(),
+        "destination": PoseDetectorView(),
       },
       {
-        "name": "Intelligente Antworten",
+        "name": "Entitätsextraktion",
         "apiType": "Natural Language API",
-        "destination": TextRecognitionScreen(),
-      },
-      {
-        "name": "Intelligente Antworten",
-        "apiType": "Natural Language API",
-        "destination": TextRecognitionScreen(),
+        "destination": EntityChatApp(),
       },
     ];
 

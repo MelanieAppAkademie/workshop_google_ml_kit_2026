@@ -14,6 +14,10 @@
 	<string>6.0</string>
 	<key>NSCameraUsageDescription</key>
 	<string>your usage description here</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Need access to the photo library to pick images for text recognition.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Need permission to save or access photos for recognition.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>your usage description here</string>
 	<key>CFBundleName</key>
